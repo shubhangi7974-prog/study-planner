@@ -1,0 +1,140 @@
+const asyncHandler = require('express-async-handler');
+const Task = require('../models/Task');
+
+// @desc    Get all tasks for logged-in user (supports search, filter, sort, pagination)
+// @route   GET /api/tasks
+// @access  Private
+const getTasks = asyncHandler(async (req, res) => {
+  const { search, status, priority, subject, type, sort, from, to } = req.query;
+
+  const query = { user: req.user._id };
+
+  if (search) {
+    query.title = { $regex: search, $options: 'i' };
+  }
+  if (status) query.status = status;
+  if (priority) query.priority = priority;
+  if (subject) query.subject = subject;
+  if (type) query.type = type;
+  if (from || to) {
+    query.dueDate = {};
+    if (from) query.dueDate.$gte = new Date(from);
+    if (to) query.dueDate.$lte = new Date(to);
+  }
+
+  let sortOption = { dueDate: 1 };
+  if (sort === 'dueDateDesc') sortOption = { dueDate: -1 };
+  if (sort === 'priority') sortOption = { priority: -1, dueDate: 1 };
+  if (sort === 'createdAt') sortOption = { createdAt: -1 };
+  if (sort === 'title') sortOption = { title: 1 };
+
+  const tasks = await Task.find(query).sort(sortOption).populate('subject', 'name color icon');
+
+  res.status(200).json({ success: true, count: tasks.length, data: tasks });
+});
+
+// @desc    Get single task
+// @route   GET /api/tasks/:id
+// @access  Private
+const getTask = asyncHandler(async (req, res) => {
+  const task = await Task.findOne({ _id: req.params.id, user: req.user._id }).populate(
+    'subject',
+    'name color icon'
+  );
+  if (!task) {
+    res.status(404);
+    throw new Error('Task not found');
+  }
+  res.status(200).json({ success: true, data: task });
+});
+
+// @desc    Create task
+// @route   POST /api/tasks
+// @access  Private
+const createTask = asyncHandler(async (req, res) => {
+  const { title, description, subject, type, dueDate, priority, status } = req.body;
+
+  const task = await Task.create({
+    user: req.user._id,
+    title,
+    description,
+    subject: subject || null,
+    type,
+    dueDate,
+    priority,
+    status,
+    completedAt: status === 'completed' ? new Date() : null,
+  });
+
+  const populated = await task.populate('subject', 'name color icon');
+
+  res.status(201).json({ success: true, data: populated });
+});
+
+// @desc    Update task
+// @route   PUT /api/tasks/:id
+// @access  Private
+const updateTask = asyncHandler(async (req, res) => {
+  let task = await Task.findOne({ _id: req.params.id, user: req.user._id });
+  if (!task) {
+    res.status(404);
+    throw new Error('Task not found');
+  }
+
+  const { title, description, subject, type, dueDate, priority, status } = req.body;
+
+  if (title !== undefined) task.title = title;
+  if (description !== undefined) task.description = description;
+  if (subject !== undefined) task.subject = subject || null;
+  if (type !== undefined) task.type = type;
+  if (dueDate !== undefined) task.dueDate = dueDate;
+  if (priority !== undefined) task.priority = priority;
+  if (status !== undefined) {
+    task.status = status;
+    task.completedAt = status === 'completed' ? new Date() : null;
+  }
+
+  task = await task.save();
+  const populated = await task.populate('subject', 'name color icon');
+
+  res.status(200).json({ success: true, data: populated });
+});
+
+// @desc    Toggle task completion status
+// @route   PATCH /api/tasks/:id/complete
+// @access  Private
+const toggleComplete = asyncHandler(async (req, res) => {
+  const task = await Task.findOne({ _id: req.params.id, user: req.user._id });
+  if (!task) {
+    res.status(404);
+    throw new Error('Task not found');
+  }
+
+  if (task.status === 'completed') {
+    task.status = 'pending';
+    task.completedAt = null;
+  } else {
+    task.status = 'completed';
+    task.completedAt = new Date();
+  }
+
+  await task.save();
+  const populated = await task.populate('subject', 'name color icon');
+
+  res.status(200).json({ success: true, data: populated });
+});
+
+// @desc    Delete task
+// @route   DELETE /api/tasks/:id
+// @access  Private
+const deleteTask = asyncHandler(async (req, res) => {
+  const task = await Task.findOne({ _id: req.params.id, user: req.user._id });
+  if (!task) {
+    res.status(404);
+    throw new Error('Task not found');
+  }
+  await task.deleteOne();
+  res.status(200).json({ success: true, message: 'Task deleted', data: { id: req.params.id } });
+});
+
+module.exports = { getTasks, getTask, createTask, updateTask, toggleComplete, deleteTask };
